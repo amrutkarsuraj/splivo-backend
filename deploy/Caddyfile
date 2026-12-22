@@ -1,0 +1,56 @@
+# TLS certificates are issued automatically for each domain.
+{
+	servers {
+		timeouts {
+			read_body 30s
+			read_header 10s
+		}
+	}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
+
+# Public API for the mobile app.
+{$API_DOMAIN} {
+	import security_headers
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy api:3000
+}
+
+# Staff console. Restrict to office / VPN addresses with ADMIN_ALLOWED_IPS.
+{$ADMIN_DOMAIN} {
+	import security_headers
+	header {
+		X-Frame-Options DENY
+		Content-Security-Policy "frame-ancestors 'none'"
+	}
+	@blocked not remote_ip {$ADMIN_ALLOWED_IPS}
+	respond @blocked "Not found" 404
+	reverse_proxy admin:3000
+}
+
+# Invite links (/i/<token>) open the app; without it installed, point to the stores.
+{$PUBLIC_DOMAIN} {
+	import security_headers
+	handle /.well-known/assetlinks.json {
+		root * /srv/well-known
+		file_server
+	}
+	handle /.well-known/apple-app-site-association {
+		header Content-Type application/json
+		root * /srv/well-known
+		file_server
+	}
+	handle {
+		respond "Open this link on a phone with Splivo installed." 200
+	}
+}

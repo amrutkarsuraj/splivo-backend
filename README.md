@@ -31,4 +31,4 @@ npm run lint
 - `src/cli/staff-create.ts`: staff bootstrap.
 - `prisma/`: schema, migrations, seed.
 
-Production: [../deploy](../deploy) and [../docs/release/README.md](../docs/release/README.md).
+Production: [deploy/](deploy) and [docs/release/README.md](docs/release/README.md). Design documents and the project overview: [docs/](docs).

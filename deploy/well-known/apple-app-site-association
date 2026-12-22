@@ -1,0 +1,7 @@
+{
+  "applinks": {
+    "details": [
+      { "appIDs": ["REPLACE_TEAM_ID.com.splivo.app"], "components": [{ "/": "/i/*", "comment": "Group invites (M02)" }] }
+    ]
+  }
+}

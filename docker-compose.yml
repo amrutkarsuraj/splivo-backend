@@ -1,0 +1,18 @@
+# Local development: PostgreSQL 16. Run from this folder: docker compose up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: splivo
+      POSTGRES_PASSWORD: splivo
+      POSTGRES_DB: splivo
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - splivo-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U splivo"]
+      interval: 5s
+      retries: 10
+volumes:
+  splivo-pg:

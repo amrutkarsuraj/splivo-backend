@@ -33,7 +33,7 @@ When a task says how to test, follow it. When it says nothing, cover the behavio
 
 ## Splivo rules
 
-The design documents in `../docs/` are the source of truth (Business Rules v2 overrides the PRD).
+The design documents in `docs/` are the source of truth (Business Rules v2 overrides the PRD).
 
 - Money is BigInt paise. The API sends and accepts amounts as decimal integer strings. Never use `number` or floats for money.
 - `src/common/money/` holds the pure split and ledger math. Change it only together with `money.spec.ts`.
