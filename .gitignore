@@ -1,0 +1,22 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Secrets
+.env
+.env.*
+!.env.example
+*service-account*.json
+
+# Local receipt storage (development only)
+.local-storage/
+
+# Local PGlite database (npm run db:dev)
+.pglite-dev/
+
+# Misc
+.DS_Store
+*.log
+.claude/settings.local.json

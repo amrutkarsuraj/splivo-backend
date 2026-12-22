@@ -1,0 +1,1004 @@
+// Splivo — PostgreSQL schema (Database Design v1.0, 50 tables).
+//
+// SQL is canonical. This Prisma model maps tables, keys, defaults and plain
+// foreign keys. CHECK constraints, partial unique indexes, deferred zero-sum
+// triggers and row sealing live in hand-written SQL migrations under
+// prisma/migrations (see 0002_constraints). Never use `prisma db push`.
+//
+// Money: BIGINT paise everywhere. Timestamps: timestamptz(3), UTC.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Identity (4) ─────────────────────────────
+
+model User {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  firebaseProject    String   @map("firebase_project")
+  firebaseUid        String   @map("firebase_uid")
+  displayName        String   @map("display_name")
+  email              String?
+  avatarAttachmentId String?  @map("avatar_attachment_id") @db.Uuid
+  upiId              String?  @map("upi_id")
+  status             String   @default("ACTIVE")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  identities         Identity[]
+  sessions           Session[]
+  preferences        Preference?
+  friendshipsLow     Friendship[]            @relation("FriendshipLow")
+  friendshipsHigh    Friendship[]            @relation("FriendshipHigh")
+  friendshipsBlocked Friendship[]            @relation("FriendshipBlockedBy")
+  groupsCreated      Group[]
+  memberships        Membership[]
+  invitesCreated     Invite[]
+  inviteAcceptances  InviteAcceptance[]
+  transfersFrom      OwnershipTransfer[]     @relation("TransferFrom")
+  transfersTo        OwnershipTransfer[]     @relation("TransferTo")
+  expensesCreated    Expense[]
+  versionsCreated    ExpenseVersion[]
+  claimHistory       ClaimStatusHistory[]
+  reversalRequests   ClaimReversalRequest[]
+  reversalApprovals  ClaimReversalApproval[]
+  ledgerEvents       LedgerEvent[]
+  personalEntries    PersonalEntry[]
+  schedules          Schedule[]
+  attachments        Attachment[]
+  exportJobs         ExportJob[]
+  idempotencyKeys    IdempotencyKey[]
+  syncState          UserSyncState?
+  changes            UserChange[]
+  notifications      Notification[]
+  deviceTokens       DeviceToken[]
+  remindersSent      ReminderEvent[]         @relation("ReminderSender")
+  remindersReceived  ReminderEvent[]         @relation("ReminderRecipient")
+  tickets            Ticket[]
+  disputesRaised     Dispute[]
+  ticketMessages     TicketMessage[]
+  auditEntries       AuditEntry[]
+  accountRequests    AccountRequest[]
+
+  @@unique([firebaseProject, firebaseUid])
+  @@map("users")
+}
+
+model Identity {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  firebaseProject String   @map("firebase_project")
+  firebaseUid     String   @map("firebase_uid")
+  provider        String
+  providerSubject String   @map("provider_subject")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([firebaseProject, provider, providerSubject])
+  @@index([userId])
+  @@map("identities")
+}
+
+model Session {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  deviceId   String    @map("device_id")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  user         User          @relation(fields: [userId], references: [id])
+  deviceTokens DeviceToken[]
+
+  @@index([userId, deviceId])
+  @@map("sessions")
+}
+
+model Preference {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String    @unique @map("user_id") @db.Uuid
+  timezone         String    @default("Asia/Kolkata")
+  locale           String    @default("en-IN")
+  pushEnabled      Boolean   @default(true) @map("push_enabled")
+  remindersEnabled Boolean   @default(true) @map("reminders_enabled")
+  quietStart       DateTime? @map("quiet_start") @db.Time(0)
+  quietEnd         DateTime? @map("quiet_end") @db.Time(0)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("preferences")
+}
+
+// ───────────────────────────── Scopes (7) ─────────────────────────────
+
+model Friendship {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userLowId   String   @map("user_low_id") @db.Uuid
+  userHighId  String   @map("user_high_id") @db.Uuid
+  status      String   @default("ACTIVE")
+  blockedById String?  @map("blocked_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  userLow   User   @relation("FriendshipLow", fields: [userLowId], references: [id])
+  userHigh  User   @relation("FriendshipHigh", fields: [userHighId], references: [id])
+  blockedBy User?  @relation("FriendshipBlockedBy", fields: [blockedById], references: [id])
+  scope     Scope?
+
+  @@unique([userLowId, userHighId])
+  @@index([userHighId])
+  @@map("friendships")
+}
+
+model Scope {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind          String
+  friendshipId  String?  @unique @map("friendship_id") @db.Uuid
+  currency      String   @default("INR")
+  status        String   @default("ACTIVE")
+  simplifyDebts Boolean  @default(true) @map("simplify_debts")
+  revision      Int      @default(0)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  friendship         Friendship?         @relation(fields: [friendshipId], references: [id])
+  group              Group?
+  memberships        Membership[]
+  invites            Invite[]
+  ownershipTransfers OwnershipTransfer[]
+  expenses           Expense[]
+  expenseVersions    ExpenseVersion[]
+  expensePayers      ExpensePayer[]
+  expenseShares      ExpenseShare[]
+  claims             SettlementClaim[]
+  ledgerEvents       LedgerEvent[]
+  ledgerEntries      LedgerEntry[]
+  eventEdges         EventEdge[]
+  balances           ScopeBalance[]
+  obligationEdges    ObligationEdge[]
+  schedules          Schedule[]
+  attachments        Attachment[]
+  exportJobs         ExportJob[]
+  changes            ScopeChange[]
+  outbox             Outbox[]
+  reminders          ReminderEvent[]
+  tickets            Ticket[]
+  disputes           Dispute[]
+
+  @@map("scopes")
+}
+
+model Group {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeId     String   @unique @map("scope_id") @db.Uuid
+  name        String
+  groupType   String   @map("group_type")
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  scope     Scope @relation(fields: [scopeId], references: [id])
+  createdBy User  @relation(fields: [createdById], references: [id])
+
+  @@map("groups")
+}
+
+model Membership {
+  id       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeId  String    @map("scope_id") @db.Uuid
+  userId   String    @map("user_id") @db.Uuid
+  role     String
+  status   String    @default("ACTIVE")
+  joinedAt DateTime  @default(now()) @map("joined_at") @db.Timestamptz(3)
+  endedAt  DateTime? @map("ended_at") @db.Timestamptz(3)
+  muted    Boolean   @default(false)
+
+  scope            Scope             @relation(fields: [scopeId], references: [id])
+  user             User              @relation(fields: [userId], references: [id])
+  payments         ExpensePayer[]
+  shares           ExpenseShare[]
+  claimsAsDebtor   SettlementClaim[] @relation("ClaimDebtor")
+  claimsAsCreditor SettlementClaim[] @relation("ClaimCreditor")
+  ledgerEntries    LedgerEntry[]
+  edgesAsDebtor    EventEdge[]       @relation("EventEdgeDebtor")
+  edgesAsCreditor  EventEdge[]       @relation("EventEdgeCreditor")
+  balances         ScopeBalance[]
+  obligationsOwed  ObligationEdge[]  @relation("ObligationDebtor")
+  obligationsDue   ObligationEdge[]  @relation("ObligationCreditor")
+
+  @@unique([scopeId, userId])
+  @@unique([scopeId, id])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model Invite {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind        String
+  scopeId     String?   @map("scope_id") @db.Uuid
+  createdById String    @map("created_by_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  scope       Scope?             @relation(fields: [scopeId], references: [id])
+  createdBy   User               @relation(fields: [createdById], references: [id])
+  acceptances InviteAcceptance[]
+
+  @@index([scopeId])
+  @@index([createdById])
+  @@map("invites")
+}
+
+model InviteAcceptance {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  inviteId   String   @map("invite_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  acceptedAt DateTime @default(now()) @map("accepted_at") @db.Timestamptz(3)
+
+  invite Invite @relation(fields: [inviteId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([inviteId, userId])
+  @@map("invite_acceptances")
+}
+
+model OwnershipTransfer {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeId    String    @map("scope_id") @db.Uuid
+  fromUserId String    @map("from_user_id") @db.Uuid
+  toUserId   String    @map("to_user_id") @db.Uuid
+  status     String    @default("PENDING")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(3)
+
+  scope    Scope @relation(fields: [scopeId], references: [id])
+  fromUser User  @relation("TransferFrom", fields: [fromUserId], references: [id])
+  toUser   User  @relation("TransferTo", fields: [toUserId], references: [id])
+
+  @@index([scopeId])
+  @@map("ownership_transfers")
+}
+
+// ───────────────────────────── Expenses (5) ─────────────────────────────
+
+model Category {
+  id     String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code   String  @unique
+  label  String
+  kind   String
+  active Boolean @default(true)
+
+  expenseVersions ExpenseVersion[]
+  personalEntries PersonalEntry[]
+
+  @@map("categories")
+}
+
+model Expense {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeId     String   @map("scope_id") @db.Uuid
+  createdById String   @map("created_by_id") @db.Uuid
+  status      String   @default("ACTIVE")
+  revision    Int      @default(1)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  scope      Scope            @relation(fields: [scopeId], references: [id])
+  createdBy  User             @relation(fields: [createdById], references: [id])
+  versions   ExpenseVersion[]
+  occurrence Occurrence?
+  disputes   Dispute[]
+
+  @@unique([scopeId, id])
+  @@index([scopeId, createdAt])
+  @@map("expenses")
+}
+
+model ExpenseVersion {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  expenseId        String   @map("expense_id") @db.Uuid
+  scopeId          String   @map("scope_id") @db.Uuid
+  versionNo        Int      @map("version_no")
+  title            String
+  amountPaise      BigInt   @map("amount_paise")
+  expenseDate      DateTime @map("expense_date") @db.Date
+  categoryId       String   @map("category_id") @db.Uuid
+  notes            String?
+  splitMethod      String   @map("split_method")
+  algorithmVersion Int      @default(1) @map("algorithm_version")
+  createdById      String   @map("created_by_id") @db.Uuid
+  reason           String?
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  writeTxid        BigInt   @default(dbgenerated("txid_current()")) @map("write_txid")
+
+  // Composite (scope_id, expense_id) keeps the version inside its expense's scope.
+  expense     Expense        @relation(fields: [scopeId, expenseId], references: [scopeId, id])
+  scope       Scope          @relation(fields: [scopeId], references: [id])
+  category    Category       @relation(fields: [categoryId], references: [id])
+  createdBy   User           @relation(fields: [createdById], references: [id])
+  payers      ExpensePayer[]
+  shares      ExpenseShare[]
+  ledgerEvent LedgerEvent?
+  attachments Attachment[]
+
+  @@unique([expenseId, versionNo])
+  @@unique([scopeId, id])
+  @@index([scopeId, expenseDate])
+  @@map("expense_versions")
+}
+
+model ExpensePayer {
+  versionId String @map("version_id") @db.Uuid
+  memberId  String @map("member_id") @db.Uuid
+  scopeId   String @map("scope_id") @db.Uuid
+  paidPaise BigInt @map("paid_paise")
+
+  version ExpenseVersion @relation(fields: [scopeId, versionId], references: [scopeId, id])
+  member  Membership     @relation(fields: [scopeId, memberId], references: [scopeId, id])
+  scope   Scope          @relation(fields: [scopeId], references: [id])
+
+  @@id([versionId, memberId])
+  @@index([scopeId, memberId])
+  @@map("expense_payers")
+}
+
+model ExpenseShare {
+  versionId   String @map("version_id") @db.Uuid
+  memberId    String @map("member_id") @db.Uuid
+  scopeId     String @map("scope_id") @db.Uuid
+  sharePaise  BigInt @map("share_paise")
+  inputWeight BigInt @map("input_weight")
+
+  version ExpenseVersion @relation(fields: [scopeId, versionId], references: [scopeId, id])
+  member  Membership     @relation(fields: [scopeId, memberId], references: [scopeId, id])
+  scope   Scope          @relation(fields: [scopeId], references: [id])
+
+  @@id([versionId, memberId])
+  @@index([scopeId, memberId])
+  @@map("expense_shares")
+}
+
+// ───────────────────────────── Ledger (9) ─────────────────────────────
+
+model SettlementClaim {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeId          String    @map("scope_id") @db.Uuid
+  debtorId         String    @map("debtor_id") @db.Uuid
+  creditorId       String    @map("creditor_id") @db.Uuid
+  amountPaise      BigInt    @map("amount_paise")
+  method           String
+  status           String    @default("INITIATED")
+  paidDate         DateTime? @map("paid_date") @db.Date
+  paymentReference String?   @map("payment_reference")
+  decisionReason   String?   @map("decision_reason")
+  revision         Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  claimedAt        DateTime? @map("claimed_at") @db.Timestamptz(3)
+  decisionAt       DateTime? @map("decision_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  scope            Scope                  @relation(fields: [scopeId], references: [id])
+  debtor           Membership             @relation("ClaimDebtor", fields: [scopeId, debtorId], references: [scopeId, id])
+  creditor         Membership             @relation("ClaimCreditor", fields: [scopeId, creditorId], references: [scopeId, id])
+  history          ClaimStatusHistory[]
+  reversalRequests ClaimReversalRequest[]
+  ledgerEvent      LedgerEvent?
+  attachments      Attachment[]
+  disputes         Dispute[]
+
+  @@unique([scopeId, id])
+  @@index([scopeId, status])
+  @@map("settlement_claims")
+}
+
+model ClaimStatusHistory {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  claimId     String   @map("claim_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  fromStatus  String?  @map("from_status")
+  toStatus    String   @map("to_status")
+  reason      String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  claim SettlementClaim @relation(fields: [claimId], references: [id])
+  actor User?           @relation(fields: [actorUserId], references: [id])
+
+  @@index([claimId])
+  @@map("claim_status_history")
+}
+
+model ClaimReversalRequest {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  claimId       String    @map("claim_id") @db.Uuid
+  requestedById String    @map("requested_by_id") @db.Uuid
+  reason        String
+  status        String    @default("PENDING")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt    DateTime? @map("resolved_at") @db.Timestamptz(3)
+
+  claim       SettlementClaim         @relation(fields: [claimId], references: [id])
+  requestedBy User                    @relation(fields: [requestedById], references: [id])
+  approvals   ClaimReversalApproval[]
+
+  @@index([claimId])
+  @@map("claim_reversal_requests")
+}
+
+model ClaimReversalApproval {
+  requestId String   @map("request_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  approved  Boolean
+  decidedAt DateTime @default(now()) @map("decided_at") @db.Timestamptz(3)
+
+  request ClaimReversalRequest @relation(fields: [requestId], references: [id])
+  user    User                 @relation(fields: [userId], references: [id])
+
+  @@id([requestId, userId])
+  @@map("claim_reversal_approvals")
+}
+
+model LedgerEvent {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeId          String   @map("scope_id") @db.Uuid
+  sequenceNo       BigInt   @map("sequence_no")
+  kind             String
+  expenseVersionId String?  @unique @map("expense_version_id") @db.Uuid
+  claimId          String?  @unique @map("claim_id") @db.Uuid
+  reversesEventId  String?  @unique @map("reverses_event_id") @db.Uuid
+  actorUserId      String   @map("actor_user_id") @db.Uuid
+  reason           String?
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  writeTxid        BigInt   @default(dbgenerated("txid_current()")) @map("write_txid")
+
+  scope          Scope            @relation(fields: [scopeId], references: [id])
+  expenseVersion ExpenseVersion?  @relation(fields: [expenseVersionId], references: [id])
+  claim          SettlementClaim? @relation(fields: [claimId], references: [id])
+  reverses       LedgerEvent?     @relation("EventReversal", fields: [reversesEventId], references: [id])
+  reversedBy     LedgerEvent?     @relation("EventReversal")
+  actor          User             @relation(fields: [actorUserId], references: [id])
+  entries        LedgerEntry[]
+  edges          EventEdge[]
+  outbox         Outbox[]
+
+  @@unique([scopeId, sequenceNo])
+  @@unique([scopeId, id])
+  @@map("ledger_events")
+}
+
+model LedgerEntry {
+  eventId    String @map("event_id") @db.Uuid
+  memberId   String @map("member_id") @db.Uuid
+  scopeId    String @map("scope_id") @db.Uuid
+  deltaPaise BigInt @map("delta_paise")
+
+  event  LedgerEvent @relation(fields: [scopeId, eventId], references: [scopeId, id])
+  member Membership  @relation(fields: [scopeId, memberId], references: [scopeId, id])
+  scope  Scope       @relation(fields: [scopeId], references: [id])
+
+  @@id([eventId, memberId])
+  @@index([scopeId, memberId])
+  @@map("ledger_entries")
+}
+
+model EventEdge {
+  eventId     String @map("event_id") @db.Uuid
+  debtorId    String @map("debtor_id") @db.Uuid
+  creditorId  String @map("creditor_id") @db.Uuid
+  scopeId     String @map("scope_id") @db.Uuid
+  amountPaise BigInt @map("amount_paise")
+
+  event    LedgerEvent @relation(fields: [scopeId, eventId], references: [scopeId, id])
+  debtor   Membership  @relation("EventEdgeDebtor", fields: [scopeId, debtorId], references: [scopeId, id])
+  creditor Membership  @relation("EventEdgeCreditor", fields: [scopeId, creditorId], references: [scopeId, id])
+  scope    Scope       @relation(fields: [scopeId], references: [id])
+
+  @@id([eventId, debtorId, creditorId])
+  @@index([scopeId])
+  @@map("event_edges")
+}
+
+model ScopeBalance {
+  scopeId   String   @map("scope_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  netPaise  BigInt   @default(0) @map("net_paise")
+  revision  Int
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  scope  Scope      @relation(fields: [scopeId], references: [id])
+  member Membership @relation(fields: [scopeId, memberId], references: [scopeId, id])
+
+  @@id([scopeId, memberId])
+  @@map("scope_balances")
+}
+
+model ObligationEdge {
+  scopeId     String @map("scope_id") @db.Uuid
+  debtorId    String @map("debtor_id") @db.Uuid
+  creditorId  String @map("creditor_id") @db.Uuid
+  amountPaise BigInt @map("amount_paise")
+  revision    Int
+
+  scope    Scope      @relation(fields: [scopeId], references: [id])
+  debtor   Membership @relation("ObligationDebtor", fields: [scopeId, debtorId], references: [scopeId, id])
+  creditor Membership @relation("ObligationCreditor", fields: [scopeId, creditorId], references: [scopeId, id])
+
+  @@id([scopeId, debtorId, creditorId])
+  @@map("obligation_edges")
+}
+
+// ───────────────────────── Private and recurring (3) ─────────────────────────
+
+model PersonalEntry {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId     String    @map("owner_id") @db.Uuid
+  kind        String
+  amountPaise BigInt    @map("amount_paise")
+  categoryId  String    @map("category_id") @db.Uuid
+  title       String
+  notes       String?
+  entryDate   DateTime  @map("entry_date") @db.Date
+  revision    Int       @default(1)
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  owner       User         @relation(fields: [ownerId], references: [id])
+  category    Category     @relation(fields: [categoryId], references: [id])
+  occurrence  Occurrence?
+  attachments Attachment[]
+
+  @@index([ownerId, entryDate])
+  @@map("personal_entries")
+}
+
+model Schedule {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId   String    @map("owner_id") @db.Uuid
+  scopeId   String?   @map("scope_id") @db.Uuid
+  kind      String
+  template  Json      @db.JsonB
+  frequency String
+  timezone  String    @default("Asia/Kolkata")
+  startDate DateTime  @map("start_date") @db.Date
+  endDate   DateTime? @map("end_date") @db.Date
+  anchorDay Int       @map("anchor_day")
+  nextDate  DateTime? @map("next_date") @db.Date
+  status    String    @default("ACTIVE")
+  revision  Int       @default(1)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  owner       User         @relation(fields: [ownerId], references: [id])
+  scope       Scope?       @relation(fields: [scopeId], references: [id])
+  occurrences Occurrence[]
+
+  @@index([status, nextDate])
+  @@index([ownerId])
+  @@map("schedules")
+}
+
+model Occurrence {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scheduleId       String   @map("schedule_id") @db.Uuid
+  localDate        DateTime @map("local_date") @db.Date
+  templateRevision Int      @map("template_revision")
+  snapshot         Json     @db.JsonB
+  status           String   @default("DRAFT")
+  expenseId        String?  @unique @map("expense_id") @db.Uuid
+  personalEntryId  String?  @unique @map("personal_entry_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  schedule      Schedule       @relation(fields: [scheduleId], references: [id])
+  expense       Expense?       @relation(fields: [expenseId], references: [id])
+  personalEntry PersonalEntry? @relation(fields: [personalEntryId], references: [id])
+
+  @@unique([scheduleId, localDate])
+  @@map("occurrences")
+}
+
+// ───────────────────────────── Files (2) ─────────────────────────────
+
+model Attachment {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId          String    @map("owner_id") @db.Uuid
+  scopeId          String?   @map("scope_id") @db.Uuid
+  expenseVersionId String?   @map("expense_version_id") @db.Uuid
+  personalEntryId  String?   @map("personal_entry_id") @db.Uuid
+  claimId          String?   @map("claim_id") @db.Uuid
+  purpose          String
+  objectKey        String    @unique @map("object_key")
+  mimeType         String    @map("mime_type")
+  byteSize         BigInt    @map("byte_size")
+  status           String    @default("STAGED")
+  expiresAt        DateTime? @map("expires_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  owner          User               @relation(fields: [ownerId], references: [id])
+  scope          Scope?             @relation(fields: [scopeId], references: [id])
+  expenseVersion ExpenseVersion?    @relation(fields: [expenseVersionId], references: [id])
+  personalEntry  PersonalEntry?     @relation(fields: [personalEntryId], references: [id])
+  claim          SettlementClaim?   @relation(fields: [claimId], references: [id])
+  exportJob      ExportJob?
+  ticketLinks    TicketAttachment[]
+
+  @@index([ownerId])
+  @@index([scopeId])
+  @@index([status, expiresAt])
+  @@map("attachments")
+}
+
+model ExportJob {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId      String    @map("owner_id") @db.Uuid
+  scopeId      String?   @map("scope_id") @db.Uuid
+  fromDate     DateTime  @map("from_date") @db.Date
+  toDate       DateTime  @map("to_date") @db.Date
+  status       String    @default("QUEUED")
+  attachmentId String?   @unique @map("attachment_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt    DateTime? @map("expires_at") @db.Timestamptz(3)
+
+  owner      User        @relation(fields: [ownerId], references: [id])
+  scope      Scope?      @relation(fields: [scopeId], references: [id])
+  attachment Attachment? @relation(fields: [attachmentId], references: [id])
+
+  @@index([ownerId])
+  @@map("export_jobs")
+}
+
+// ───────────────────────────── Reliability (10) ─────────────────────────────
+
+model IdempotencyKey {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId      String   @map("actor_id") @db.Uuid
+  operationKey String   @map("operation_key") @db.Uuid
+  payloadHash  String   @map("payload_hash")
+  response     Json     @db.JsonB
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User @relation(fields: [actorId], references: [id])
+
+  @@unique([actorId, operationKey])
+  @@map("idempotency_keys")
+}
+
+model ScopeChange {
+  scopeId   String   @map("scope_id") @db.Uuid
+  revision  Int
+  payload   Json     @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  scope Scope @relation(fields: [scopeId], references: [id])
+
+  @@id([scopeId, revision])
+  @@map("scope_changes")
+}
+
+model UserSyncState {
+  userId   String @id @map("user_id") @db.Uuid
+  revision Int    @default(0)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("user_sync_state")
+}
+
+model UserChange {
+  userId    String   @map("user_id") @db.Uuid
+  revision  Int
+  payload   Json     @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@id([userId, revision])
+  @@map("user_changes")
+}
+
+model Job {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind        String
+  dedupeKey   String    @unique @map("dedupe_key")
+  payload     Json      @db.JsonB
+  status      String    @default("QUEUED")
+  availableAt DateTime  @default(now()) @map("available_at") @db.Timestamptz(3)
+  leaseUntil  DateTime? @map("lease_until") @db.Timestamptz(3)
+  leaseToken  String?   @map("lease_token") @db.Uuid
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([status, availableAt])
+  @@map("jobs")
+}
+
+model Outbox {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeId     String?   @map("scope_id") @db.Uuid
+  eventId     String?   @map("event_id") @db.Uuid
+  eventType   String    @map("event_type")
+  dedupeKey   String    @unique @map("dedupe_key")
+  payload     Json      @db.JsonB
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(3)
+
+  scope         Scope?         @relation(fields: [scopeId], references: [id])
+  event         LedgerEvent?   @relation(fields: [eventId], references: [id])
+  notifications Notification[]
+
+  @@index([processedAt, createdAt])
+  @@map("outbox")
+}
+
+model Notification {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  outboxId  String    @map("outbox_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  kind      String
+  payload   Json      @db.JsonB
+  readAt    DateTime? @map("read_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  outbox     Outbox         @relation(fields: [outboxId], references: [id])
+  user       User           @relation(fields: [userId], references: [id])
+  deliveries PushDelivery[]
+
+  @@unique([outboxId, userId, kind])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model DeviceToken {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  sessionId       String    @map("session_id") @db.Uuid
+  tokenCiphertext String    @map("token_ciphertext")
+  tokenHash       String    @unique @map("token_hash")
+  platform        String
+  disabledAt      DateTime? @map("disabled_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  user       User           @relation(fields: [userId], references: [id])
+  session    Session        @relation(fields: [sessionId], references: [id])
+  deliveries PushDelivery[]
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+model PushDelivery {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  notificationId String    @map("notification_id") @db.Uuid
+  deviceTokenId  String    @map("device_token_id") @db.Uuid
+  status         String    @default("QUEUED")
+  attempts       Int       @default(0)
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz(3)
+  lastError      String?   @map("last_error")
+
+  notification Notification @relation(fields: [notificationId], references: [id])
+  deviceToken  DeviceToken  @relation(fields: [deviceTokenId], references: [id])
+
+  @@unique([notificationId, deviceTokenId])
+  @@map("push_deliveries")
+}
+
+model ReminderEvent {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeId     String   @map("scope_id") @db.Uuid
+  senderId    String   @map("sender_id") @db.Uuid
+  recipientId String   @map("recipient_id") @db.Uuid
+  sentOn      DateTime @map("sent_on") @db.Date
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  scope     Scope @relation(fields: [scopeId], references: [id])
+  sender    User  @relation("ReminderSender", fields: [senderId], references: [id])
+  recipient User  @relation("ReminderRecipient", fields: [recipientId], references: [id])
+
+  @@unique([scopeId, senderId, recipientId, sentOn])
+  @@map("reminder_events")
+}
+
+// ───────────────────────────── Operations (10) ─────────────────────────────
+
+model Staff {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  providerSubject String   @unique @map("provider_subject")
+  email           String
+  status          String   @default("ACTIVE")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  roles           StaffRole[]
+  credentials     StaffCredential?
+  sessions        StaffSession[]
+  ticketsAssigned Ticket[]
+  messages        TicketMessage[]
+  auditEntries    AuditEntry[]
+  flagsUpdated    FeatureFlag[]
+
+  @@map("staff")
+}
+
+/// Step 7: password + TOTP for the separate staff realm (0004_staff_auth).
+model StaffCredential {
+  staffId            String    @id @map("staff_id") @db.Uuid
+  passwordHash       String    @map("password_hash")
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  totpSecret         String?   @map("totp_secret")
+  totpConfirmedAt    DateTime? @map("totp_confirmed_at") @db.Timestamptz(3)
+  totpLastStep       BigInt?   @map("totp_last_step")
+  recoveryCodeHashes String[]  @default([]) @map("recovery_code_hashes")
+  failedAttempts     Int       @default(0) @map("failed_attempts")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(3)
+  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  staff Staff @relation(fields: [staffId], references: [id])
+
+  @@map("staff_credentials")
+}
+
+model StaffSession {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staffId    String    @map("staff_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  stage      String
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  mfaAt      DateTime? @map("mfa_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  userAgent  String?   @map("user_agent")
+
+  staff Staff @relation(fields: [staffId], references: [id])
+
+  @@index([staffId])
+  @@map("staff_sessions")
+}
+
+model AdminRole {
+  id          String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String @unique
+  permissions Json   @db.JsonB
+
+  staff StaffRole[]
+
+  @@map("admin_roles")
+}
+
+model StaffRole {
+  staffId   String   @map("staff_id") @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  grantedAt DateTime @default(now()) @map("granted_at") @db.Timestamptz(3)
+
+  staff Staff     @relation(fields: [staffId], references: [id])
+  role  AdminRole @relation(fields: [roleId], references: [id])
+
+  @@id([staffId, roleId])
+  @@map("staff_roles")
+}
+
+model Ticket {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId         String   @map("owner_id") @db.Uuid
+  assignedStaffId String?  @map("assigned_staff_id") @db.Uuid
+  scopeId         String?  @map("scope_id") @db.Uuid
+  subject         String
+  status          String   @default("OPEN")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  owner         User               @relation(fields: [ownerId], references: [id])
+  assignedStaff Staff?             @relation(fields: [assignedStaffId], references: [id])
+  scope         Scope?             @relation(fields: [scopeId], references: [id])
+  dispute       Dispute?
+  messages      TicketMessage[]
+  attachments   TicketAttachment[]
+
+  @@index([status, createdAt])
+  @@index([ownerId])
+  @@map("tickets")
+}
+
+model Dispute {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticketId   String    @unique @map("ticket_id") @db.Uuid
+  scopeId    String    @map("scope_id") @db.Uuid
+  raisedById String    @map("raised_by_id") @db.Uuid
+  expenseId  String?   @map("expense_id") @db.Uuid
+  claimId    String?   @map("claim_id") @db.Uuid
+  reason     String
+  status     String    @default("OPEN")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(3)
+
+  ticket   Ticket           @relation(fields: [ticketId], references: [id])
+  scope    Scope            @relation(fields: [scopeId], references: [id])
+  raisedBy User             @relation(fields: [raisedById], references: [id])
+  expense  Expense?         @relation(fields: [scopeId, expenseId], references: [scopeId, id])
+  claim    SettlementClaim? @relation(fields: [scopeId, claimId], references: [scopeId, id])
+
+  @@index([scopeId, status])
+  @@map("disputes")
+}
+
+model TicketMessage {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticketId  String   @map("ticket_id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  staffId   String?  @map("staff_id") @db.Uuid
+  body      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  ticket Ticket @relation(fields: [ticketId], references: [id])
+  user   User?  @relation(fields: [userId], references: [id])
+  staff  Staff? @relation(fields: [staffId], references: [id])
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_messages")
+}
+
+model TicketAttachment {
+  ticketId     String @map("ticket_id") @db.Uuid
+  attachmentId String @unique @map("attachment_id") @db.Uuid
+
+  ticket     Ticket     @relation(fields: [ticketId], references: [id])
+  attachment Attachment @relation(fields: [attachmentId], references: [id])
+
+  @@id([ticketId, attachmentId])
+  @@map("ticket_attachments")
+}
+
+model AuditEntry {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  staffId    String?  @map("staff_id") @db.Uuid
+  action     String
+  targetType String   @map("target_type")
+  targetId   String?  @map("target_id") @db.Uuid
+  requestId  String   @map("request_id")
+  reason     String?
+  metadata   Json     @db.JsonB
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user  User?  @relation(fields: [userId], references: [id])
+  staff Staff? @relation(fields: [staffId], references: [id])
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+  @@map("audit_entries")
+}
+
+model FeatureFlag {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String   @unique
+  enabled     Boolean  @default(false)
+  updatedById String   @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  updatedBy Staff @relation(fields: [updatedById], references: [id])
+
+  @@map("feature_flags")
+}
+
+model AccountRequest {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  kind       String
+  status     String    @default("PENDING")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(3)
+  reason     String?
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("account_requests")
+}
